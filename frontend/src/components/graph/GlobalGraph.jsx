@@ -112,7 +112,7 @@ function getLayout(nodeCount) {
   };
 }
 
-export default function GlobalGraph({ onNodeClick }) {
+export default function GlobalGraph({ onNodeClick, topLeft = null }) {
   const navigate     = useNavigate();
   const containerRef = useRef(null);
   const cyRef        = useRef(null);
@@ -124,6 +124,13 @@ export default function GlobalGraph({ onNodeClick }) {
   const [tooltip,    setTooltip]    = useState(null);
   const [stats,      setStats]      = useState({ notes: 0, keywords: 0, links: 0 });
   const [categories, setCategories] = useState([]);
+
+  // Collapsed by default on a narrow screen, where an open legend covers most
+  // of the canvas. Read once at mount, not on every resize: a reader who opens
+  // it and then rotates the phone should keep it open.
+  const [legendOpen, setLegendOpen] = useState(
+    () => (typeof window === 'undefined' ? true : window.innerWidth >= 768)
+  );
 
   // ── FULL SCREEN: track window size ──────────────────────────────────────────
   const [winSize, setWinSize] = useState({ w: window.innerWidth, h: window.innerHeight });
@@ -281,48 +288,43 @@ export default function GlobalGraph({ onNodeClick }) {
     // ── FULL SCREEN container ──────────────────────────────────────────────
     <div style={{ position: 'fixed', inset: 0, background: '#ffffff', zIndex: 0 }}>
 
-      {/* Legend */}
-      <div style={{ position: 'absolute', left: 16, top: 16, zIndex: 10 }}
-        className="max-w-[200px] rounded-xl border border-slate-200 bg-white/95 p-3 text-xs shadow-md">
-        <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">Legend</p>
-        <div className="mb-1 flex items-center gap-2"><span className="h-3 w-3 flex-shrink-0 rounded-full bg-indigo-500" /><span className="text-slate-700">Note</span></div>
-        <div className="mb-1 flex items-center gap-2"><span className="h-3 w-3 flex-shrink-0 rounded-full bg-emerald-400 opacity-75" /><span className="text-slate-700">Keyword</span></div>
-        <div className="mb-3 flex items-center gap-2"><span className="h-0 w-5 flex-shrink-0 border-t-2 border-dashed border-amber-400" /><span className="text-slate-700">Shared link</span></div>
-        {categories.length > 0 && (
-          <>
-            <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">Notes</p>
-            <div className="space-y-1">
-              {categories.map(({ label, color }) => (
-                <div key={label} className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 flex-shrink-0 rounded-full" style={{ background: color }} />
-                  <span className="truncate text-[11px] text-slate-600">{label}</span>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-      </div>
+      {/* Top bar: back button, search, stats.
+          These were three absolutely positioned boxes, and below 1280px they
+          overlapped each other. One flex row makes a collision impossible
+          rather than merely unlikely, because flex children cannot occupy the
+          same space. The bar ignores the pointer so the canvas stays
+          draggable in the gaps between the controls. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-2 p-4">
+        {topLeft && <div className="pointer-events-auto flex-shrink-0">{topLeft}</div>}
 
-      {/* Stats */}
-      <div style={{ position: 'absolute', right: 16, top: 16, zIndex: 10 }}
-        className="rounded-xl border border-slate-200 bg-white/95 px-3 py-2 text-xs text-slate-600 shadow-md">
-        <span className="font-bold text-slate-800">{stats.notes}</span> notes ·{" "}
-        <span className="font-bold text-slate-800">{stats.keywords}</span> keywords ·{" "}
-        <span className="font-bold text-slate-800">{stats.links}</span> shared links
-      </div>
+        {/* Search. min-w keeps it from being squeezed to nothing: past that
+            width it wraps to its own line instead. */}
+        <div className="pointer-events-auto flex min-w-[140px] flex-1 justify-center">
+          <div className="w-full max-w-[280px]">
+            <input type="text" value={query} onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search notes or keywords…"
+              className="w-full rounded-lg border border-slate-300 bg-white/95 px-3 py-2 text-sm shadow-sm outline-none focus:ring-2 focus:ring-indigo-300" />
+            {query && <p className="mt-1 text-center text-[11px] text-slate-500">{matchCount} match{matchCount !== 1 ? 'es' : ''}</p>}
+          </div>
+        </div>
 
-      {/* Search */}
-      <div style={{ position: 'absolute', left: '50%', top: 16, transform: 'translateX(-50%)', zIndex: 10, width: 280 }}>
-        <input type="text" value={query} onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search notes or keywords…"
-          className="w-full rounded-lg border border-slate-300 bg-white/95 px-3 py-2 text-sm shadow-sm outline-none focus:ring-2 focus:ring-indigo-300" />
-        {query && <p className="mt-1 text-center text-[11px] text-slate-500">{matchCount} match{matchCount !== 1 ? 'es' : ''}</p>}
+        {/* Stats */}
+        <div className="pointer-events-auto flex-shrink-0 rounded-xl border border-slate-200 bg-white/95 px-3 py-2 text-xs text-slate-600 shadow-md">
+          <span className="font-bold text-slate-800">{stats.notes}</span> notes ·{" "}
+          <span className="font-bold text-slate-800">{stats.keywords}</span> keywords ·{" "}
+          <span className="font-bold text-slate-800">{stats.links}</span> shared links
+        </div>
       </div>
 
       {/* Tooltip */}
       {tooltip && (
         <div className="pointer-events-none absolute z-20 max-w-[220px] rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs text-slate-700 shadow-lg"
-          style={{ left: tooltip.x + 14, top: tooltip.y - 12, position: 'absolute' }}>
+          style={{
+            position: 'absolute',
+            // 228 = max-w-[220px] plus the 8px margin kept on the right.
+            left: Math.max(8, Math.min(tooltip.x + 14, winSize.w - 228)),
+            top:  Math.max(8, Math.min(tooltip.y - 12, winSize.h - 88)),
+          }}>
           <p className="truncate font-semibold text-slate-800">{tooltip.label}</p>
           {tooltip.kind === 'node' && tooltip.type === 'note' && tooltip.keywords?.length > 0 && (
             <p className="mt-0.5 truncate text-slate-500">{tooltip.keywords.slice(0, 4).join(' · ')}</p>
@@ -363,12 +365,52 @@ export default function GlobalGraph({ onNodeClick }) {
       {/* Cytoscape canvas — fills entire container */}
       <div ref={containerRef} style={{ width: '100%', height: '100%', display: loading || (!loading && !hasData) ? 'none' : 'block' }} />
 
-      {/* Hint */}
-      {hasData && (
-        <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[10px] text-slate-400">
-          Click a note to open · Hover dashed lines for shared keywords · Scroll to zoom
-        </p>
-      )}
+      {/* Bottom bar: legend, hint. The legend used to sit at top-left, the
+          same corner the back button claimed, and covered it completely at
+          every width measured, 1280 included -- not a narrow-screen problem.
+          Here it has a row of its own, is capped at 40vh so a long note list
+          cannot outgrow the screen (30 notes: 710px of content, 325px shown
+          at 375x812), and the hint yields to it instead of overlapping. */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end gap-2 p-4">
+        <div className="pointer-events-auto max-w-[200px] flex-shrink-0">
+          <button
+            type="button"
+            onClick={() => setLegendOpen((v) => !v)}
+            aria-expanded={legendOpen}
+            className="rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-slate-400 shadow-sm transition-colors hover:text-slate-600"
+          >
+            Legend {legendOpen ? '▾' : '▸'}
+          </button>
+          {legendOpen && (
+            <div className="mt-1 max-h-[40vh] overflow-y-auto rounded-xl border border-slate-200 bg-white/95 p-3 text-xs shadow-md">
+              <div className="mb-1 flex items-center gap-2"><span className="h-3 w-3 flex-shrink-0 rounded-full bg-indigo-500" /><span className="text-slate-700">Note</span></div>
+              <div className="mb-1 flex items-center gap-2"><span className="h-3 w-3 flex-shrink-0 rounded-full bg-emerald-400 opacity-75" /><span className="text-slate-700">Keyword</span></div>
+              <div className="mb-3 flex items-center gap-2"><span className="h-0 w-5 flex-shrink-0 border-t-2 border-dashed border-amber-400" /><span className="text-slate-700">Shared link</span></div>
+              {categories.length > 0 && (
+                <>
+                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">Notes</p>
+                  <div className="space-y-1">
+                    {categories.map(({ label, color }) => (
+                      <div key={label} className="flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 flex-shrink-0 rounded-full" style={{ background: color }} />
+                        <span className="truncate text-[11px] text-slate-600">{label}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Hidden below md: at 375 it was three lines of 10px text across the
+            bottom of the canvas, and it is advice, not information. */}
+        {hasData && (
+          <p className="hidden flex-1 text-center text-[10px] text-slate-400 md:block">
+            Click a note to open · Hover dashed lines for shared keywords · Scroll to zoom
+          </p>
+        )}
+      </div>
     </div>
   );
 }
