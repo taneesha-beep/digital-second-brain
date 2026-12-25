@@ -134,21 +134,91 @@ const CY_STYLE = [
   },
 ];
 
+/*
+ * ONE padding value for every fit in this component. It was written out at
+ * three call sites, and the layout below used its own `padding: 50` on top,
+ * which is how two different fits came to disagree about the same graph.
+ */
+const FIT_PADDING = 40;
+
 // Used ONCE on initial load — never re-run after expanding
 function getInitialLayout(nodeCount) {
   return {
     name: 'breadthfirst',
     directed: true,
-    roots: ['#root'],
+    roots: '#root',
     padding: 50,
     spacingFactor: nodeCount > 15 ? 1.5 : 2.0,
     animate: true,
     animationDuration: 400,
     animationEasing: 'ease-out-cubic',
-    fit: true,
+    /*
+     * THE LAYOUT DOES NOT FIT. `runInitialLayout` does, on `layoutstop`.
+     *
+     * With `fit: true` there were two fitters for one graph and no defined
+     * winner: breadthfirst fits at the END of its 400ms animation, while the
+     * ResizeObserver below fits 150ms after the container resizes, and the
+     * container's `display: none` -> `block` switch when data arrives IS such
+     * a resize. Whichever landed last won, so the settled zoom depended on how
+     * the graph was reached. Measured at 375x812 on the same 16-node graph:
+     * reached by clicking a second note, 0.1238; reached on a fresh load,
+     * 0.1643. Both show everything at that size, but they are not the same
+     * picture, and on a flat-row layout the layout's own fit was measured
+     * clipping 2 of 13 nodes where cy.fit() clipped none.
+     *
+     * cy.fit() is the one to keep: breadthfirst's fit works from node extents,
+     * while cy.fit() uses renderedBoundingBox, which includes the label boxes
+     * — and in this stylesheet most labels sit BELOW their node
+     * (`text-valign: bottom`), so they are exactly what overflows.
+     */
+    fit: false,
     avoidOverlap: true,
     nodeDimensionsIncludeLabels: true,
   };
+}
+
+/**
+ * Run the initial layout and fit it, in that order, from one place.
+ *
+ * `layoutstop` fires after breadthfirst's animation finishes, so the fit lands
+ * on final positions rather than racing them. Both callers go through here;
+ * neither should call cy.fit() itself.
+ */
+function runInitialLayout(cy) {
+  /*
+   * RESET THE ZOOM BEFORE LAYING OUT. This line is the whole fix for a graph
+   * that shrank a little more every time you opened another note.
+   *
+   * breadthfirst spreads its rows and columns to fill the viewport measured in
+   * MODEL units, and that extent is `container_px / zoom` — so the lower the
+   * current zoom, the larger the area it thinks it has, and the further apart
+   * it puts everything. Then the fit that follows lowers the zoom to suit, and
+   * the next note's layout starts from THAT zoom and spreads further again. It
+   * compounds. Measured at 375x812, clicking between a 7-node note and a
+   * 16-node note with the zoom left alone:
+   *
+   *   small   963x277    zoom 0.3295   0 nodes outside
+   *   max    1947x576    zoom 0.1238   0
+   *   small  3773x1958   zoom 0.0639   0
+   *   max    6874x2880   zoom 0.05     2   <- pinned to minZoom, clipping
+   *   small  9582x4859   zoom 0.05     2
+   *
+   * Four notes in and the graph is an unreadable speck against the floor. This
+   * is NOT caused by the floor and lowering it would only have postponed it.
+   * Pinning the zoom first makes the geometry a function of the graph alone:
+   * the same note lays out identically no matter what was on screen before.
+   * Confirmed stable from zoom 1 and zoom 2 (both 963x277), because the
+   * container at or above 1:1 is already smaller than the graph's intrinsic
+   * spacing, so `avoidOverlap` sets the floor instead of the viewport.
+   *
+   * It is also not `nodeDimensionsIncludeLabels`: measured with that option
+   * off, the same 7 nodes went 893x263 -> 3496x1818 -> 9606x4870 across the
+   * same zooms.
+   */
+  cy.zoom(1);
+  const layout = cy.layout(getInitialLayout(cy.nodes().length));
+  layout.one('layoutstop', () => cy.fit(undefined, FIT_PADDING));
+  layout.run();
 }
 
 /**
@@ -205,26 +275,34 @@ export default function NoteGraph({ noteId }) {
       elements: [],
       userZoomingEnabled: true,
       userPanningEnabled: true,
-      // 0.2 was the floor, and minZoom bounds cy.fit() as well as the user's
-      // pinch. Measured on a 13-node graph: at 375x812 the container is
-      // 309x365 and the fit needs 0.1055, so the floor clamped it to 0.2 and
-      // four nodes sat outside the canvas, root among them; at 0.05, none.
-      // It is not only a phone problem. The worst container width is 768,
-      // where the 280px sidebar comes back while the viewport is still
-      // narrow: 406x480, fit needs 0.1502, the floor binds again. By 1280 it
-      // does not (0.3861), so a wide desktop never saw this.
-      //
-      // RE-MEASURE THIS IF getInitialLayout's `roots` IS FIXED. It passes
-      // `['#root']`, an array, and breadthfirst resolves an array through
-      // cy.getElementById, which looks for an element whose id is literally
-      // "#root" (cytoscape.umd.js, the array branch of its roots handling).
-      // It finds none, the BFS visits nothing, every node becomes an orphan
-      // and orphans share one new top-level depth -- so the graph above was
-      // laid out as a single flat row. The floor genuinely clipped nodes and
-      // 0.05 genuinely cleared them, but every zoom figure here describes
-      // that degenerate layout. A correct 3-level tree is reported at about
-      // 7150px tall, which at a 365px-tall container would need roughly 0.037
-      // and so would land back on this floor.
+      /*
+       * minZoom bounds cy.fit() as well as the user's pinch, so it is a
+       * statement about the largest graph that must still fit. 0.2 was the
+       * old floor and it was too high.
+       *
+       * RE-MEASURED from scratch, because the figures this comment used to
+       * carry described the flat-row layout that `roots: ['#root']` produced
+       * (see runInitialLayout). They are replaced, not adjusted. The fixture
+       * is sized from the real caps: extractKeywords' topN defaults to 10,
+       * extractSubKeywords' limit is 5 per keyword, keyword nodes are
+       * 44 + round(score*24) px, tag nodes 28. Worst realistic graph = 10
+       * keywords + 5 tags + 50 sub-keywords = 66 nodes, every one expanded.
+       *
+       *   viewport   canvas      zoom needed   at floor?
+       *   375x812    341x365.4   0.1251        no
+       *   768x812    432x480     0.1687        no
+       *   767x812    733x365.4   0.3130        no
+       *   1280x812   944x480     0.4142        no
+       *
+       * So the floor has to be below 0.1251 and 0.05 clears it with about
+       * 2.4x of room. The old 0.2 would clamp BOTH 375 and 768 — and 768 is
+       * the surprise, because the 280px sidebar returns there while the
+       * viewport is still narrow, so a tablet hits it too.
+       *
+       * 375 is the most demanding canvas, not 768: 341x365.4 is smaller than
+       * 432x480 in both axes. (768 is the narrowest <main>, which is a
+       * different measurement and belongs to the shell.)
+       */
       minZoom: 0.05,
       maxZoom: 4,
       wheelSensitivity: 0.25,
@@ -253,7 +331,7 @@ export default function NoteGraph({ noteId }) {
       const cy = cyRef.current;
       if (!cy || el.clientWidth === 0 || el.clientHeight === 0) return;
       cy.resize();
-      cy.fit(undefined, 40);
+      cy.fit(undefined, FIT_PADDING);
     };
     const ro = new ResizeObserver(() => {
       setBoxW(el.clientWidth);
@@ -282,7 +360,7 @@ export default function NoteGraph({ noteId }) {
         cy.elements().remove();
         if (elements.length > 0) {
           cy.add(elements);
-          cy.layout(getInitialLayout(cy.nodes().length)).run();
+          runInitialLayout(cy);
         }
         setHasData(elements.length > 0);
       })
@@ -386,12 +464,12 @@ export default function NoteGraph({ noteId }) {
     cy.nodes('.keyword-node').unlock().removeClass('expanded');
     cy.nodes().unlock();
     expandedRef.current = new Set();
-    cy.layout(getInitialLayout(cy.nodes().length)).run();
+    runInitialLayout(cy);
   }, []);
 
   const handleCollapse = () => {
     setIsCollapsed((v) => {
-      if (v) setTimeout(() => cyRef.current?.fit(undefined, 40), 60);
+      if (v) setTimeout(() => cyRef.current?.fit(undefined, FIT_PADDING), 60);
       return !v;
     });
   };
