@@ -213,6 +213,18 @@ export default function NoteGraph({ noteId }) {
       // where the 280px sidebar comes back while the viewport is still
       // narrow: 406x480, fit needs 0.1502, the floor binds again. By 1280 it
       // does not (0.3861), so a wide desktop never saw this.
+      //
+      // RE-MEASURE THIS IF getInitialLayout's `roots` IS FIXED. It passes
+      // `['#root']`, an array, and breadthfirst resolves an array through
+      // cy.getElementById, which looks for an element whose id is literally
+      // "#root" (cytoscape.umd.js, the array branch of its roots handling).
+      // It finds none, the BFS visits nothing, every node becomes an orphan
+      // and orphans share one new top-level depth -- so the graph above was
+      // laid out as a single flat row. The floor genuinely clipped nodes and
+      // 0.05 genuinely cleared them, but every zoom figure here describes
+      // that degenerate layout. A correct 3-level tree is reported at about
+      // 7150px tall, which at a 365px-tall container would need roughly 0.037
+      // and so would land back on this floor.
       minZoom: 0.05,
       maxZoom: 4,
       wheelSensitivity: 0.25,
