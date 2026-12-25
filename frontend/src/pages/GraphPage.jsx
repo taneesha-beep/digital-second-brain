@@ -9,22 +9,22 @@ export default function GraphPage() {
     // position:fixed + inset:0 makes this page truly full screen,
     // overriding any layout padding from parent routes
     <div style={{ position: 'fixed', inset: 0, zIndex: 40 }}>
-      {/* Floating back button */}
-      <button
-        type="button"
-        onClick={() => navigate('/dashboard')}
-        style={{
-          position: 'absolute', top: 16, left: 16, zIndex: 100,
-          background: 'white', border: '1px solid #e2e8f0',
-          borderRadius: '8px', padding: '6px 14px',
-          fontSize: '13px', fontWeight: 500, color: '#374151',
-          cursor: 'pointer', boxShadow: '0 1px 4px rgba(0,0,0,0.1)'
-        }}
-      >
-        ← Dashboard
-      </button>
-
-      <GlobalGraph />
+      {/* The back button is handed to GlobalGraph rather than positioned here.
+          Absolutely positioned at top-left it landed on top of the legend,
+          which claimed the same corner — at every width, not just narrow ones.
+          As a slot it becomes the first child of the graph's own top bar, so
+          the layout, not a z-index, is what keeps the two apart. */}
+      <GlobalGraph
+        topLeft={
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard')}
+            className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-[13px] font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
+          >
+            ← Dashboard
+          </button>
+        }
+      />
     </div>
   );
 }
