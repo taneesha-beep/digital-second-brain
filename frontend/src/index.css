@@ -107,3 +107,46 @@ body {
   0%, 100% { box-shadow: 0 0 0 0 rgba(99,75,102,0.25), 0 8px 32px rgba(99,75,102,0.12); }
   50%       { box-shadow: 0 0 0 4px rgba(99,75,102,0.1), 0 8px 32px rgba(99,75,102,0.18); }
 }
+
+/* ── iOS Safari focus zoom ────────────────────────────────────────────────────
+ *
+ * iOS Safari ZOOMS THE WHOLE PAGE when a form control it is focusing computes
+ * to under 16px. It does not zoom back out on blur, so one tap on the search
+ * box leaves the user on a magnified, horizontally scrolling dashboard with no
+ * obvious way back. Measured in Chromium at 375 wide: the sidebar search input
+ * computes to 14px (Tailwind `text-sm`), and so do seven other controls across
+ * the app.
+ *
+ * THIS LIVES HERE, GLOBALLY, RATHER THAN ON EACH INPUT, because the controls
+ * that need it are spread over SearchBar, TagInput, GlobalGraph, LoginPage and
+ * RegisterPage. Per-component `text-base md:text-sm` would be five edits that a
+ * sixth input added later would silently not inherit.
+ *
+ * SPECIFICITY IS DELIBERATE, NOT ACCIDENTAL. A bare `input { }` selector is
+ * (0,0,1) and loses to Tailwind's `.text-sm` (0,1,0), so it would do nothing at
+ * all. `input[class]` is (0,1,1) and wins. The bare selectors are kept
+ * alongside so a control with no class attribute is covered too.
+ *
+ * IT IS A FLOOR, NOT A RESET — hence the restores below. Without them the note
+ * title input (`text-xl`) would be dragged DOWN from 20px to 16px on exactly
+ * the screens where it is the only heading in view. Checkboxes and radios are
+ * excluded because they do not trigger the zoom and some are sized in `em`.
+ *
+ * 767.98px rather than 767px: the breakpoint has to meet Tailwind's `md`
+ * (min-width: 768px) with no gap, and viewport widths can be fractional.
+ */
+@media (max-width: 767.98px) {
+  input, select, textarea,
+  input[class], select[class], textarea[class] {
+    font-size: 16px;
+  }
+
+  input[type="checkbox"][class],
+  input[type="radio"][class] {
+    font-size: inherit;
+  }
+
+  input[class].text-lg,  textarea[class].text-lg  { font-size: 1.125rem; }
+  input[class].text-xl,  textarea[class].text-xl  { font-size: 1.25rem;  }
+  input[class].text-2xl, textarea[class].text-2xl { font-size: 1.5rem;   }
+}
